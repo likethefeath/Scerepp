@@ -65,6 +65,8 @@ local ConfigFileName = "FishOn_SettingsRegistry.json"
 
 local DefaultConfig = {
     AutoCast = false,
+    InstantCast = false,
+    perfectCastEnabled = 0,
     AutoUseRod = false,
     AutoShake = false,
     AutoReel = false,
@@ -76,14 +78,15 @@ local DefaultConfig = {
     AutoSell = false,
     AutoBuyRod = false,
 
-    CastDelay = 1.2,        -- seconds between casts
-    UseRodInterval = 0.5,   -- seconds between auto use rod triggers
-    ShakeDelay = 0.05,      -- delay per shake button click
-    ReelSpeed = 1.0,        -- multiplier / speed
-    SellInterval = 15,      -- check sell every N seconds
-    BuyRodInterval = 10,    -- check buy rod every N seconds
+    CastDelay = 1.2,
+    UseRodInterval = 0.5,
+    ShakeDelay = 0.05,
+    ReelSpeed = 1.0,
+    SellInterval = 15,
+    BuyRodInterval = 10,
 
     CastPower = 100,
+    selectedZone = "None",
 }
 
 local Config = {}
@@ -91,7 +94,6 @@ for k, v in pairs(DefaultConfig) do
     Config[k] = v
 end
 
--- Central Registry Manager
 local Registry = {
     AutoSave = true
 }
@@ -140,27 +142,31 @@ end
 
 function Registry:Set(key, value)
     Config[key] = value
+    if _G.Config then
+        _G.Config[key] = value
+    end
     if Registry.AutoSave then
         Registry:Save()
     end
 end
 
--- Load existing settings from disk on initialization
 Registry:Load()
 
--- Sync shared globals for ReelController hook
 _G.Config = _G.Config or {}
 for k, v in pairs(Config) do
     if _G.Config[k] == nil then
         _G.Config[k] = v
     end
 end
+_G.Config.AutoCast = Config.AutoCast
+_G.Config.InstantCast = Config.InstantCast
+_G.Config.perfectCastEnabled = Config.perfectCastEnabled
 _G.Config.AutoReel = Config.ControllerReelHook
 _G.Config.InstantReel = Config.ControllerInstantReel
 _G.Config.ReelMode = Config.ControllerLegitFollow and "Legit" or "Normal"
 _G.Config.barSize = Config.ControllerBarSize
+_G.Config.selectedZone = Config.selectedZone
 
--- Cleanup existing instance if re-executed
 if getGuiParent():FindFirstChild("AutoFishingHub_UI") then
     getGuiParent():FindFirstChild("AutoFishingHub_UI"):Destroy()
 end
@@ -172,7 +178,6 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = getGuiParent()
 
--- Main Window
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainFrame"
 MainFrame.Size = UDim2.new(0, 520, 0, 360)
@@ -203,7 +208,6 @@ local TopBarCorner = Instance.new("UICorner")
 TopBarCorner.CornerRadius = UDim.new(0, 10)
 TopBarCorner.Parent = TopBar
 
--- Fix bottom corners of topbar
 local TopBarCover = Instance.new("Frame")
 TopBarCover.Size = UDim2.new(1, 0, 0, 10)
 TopBarCover.Position = UDim2.new(0, 0, 1, -10)
@@ -216,7 +220,7 @@ TitleLabel.Name = "TitleLabel"
 TitleLabel.Size = UDim2.new(0, 300, 1, 0)
 TitleLabel.Position = UDim2.new(0, 15, 0, 0)
 TitleLabel.BackgroundTransparency = 1
-TitleLabel.Text = "FISHING HUB <font color=\"#4F8FFF\">V2.0</font>"
+TitleLabel.Text = 'FISHING HUB <font color="#4F8FFF">V2.0</font>'
 TitleLabel.RichText = true
 TitleLabel.TextColor3 = Color3.fromRGB(240, 240, 245)
 TitleLabel.Font = Enum.Font.GothamBold
@@ -224,7 +228,7 @@ TitleLabel.TextSize = 15
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.Parent = TopBar
 
--- MINIMIZED FLOATING SQUARE (KOTAK MINIMIZE)
+-- MINIMIZED FLOATING SQUARE
 local MinSquare = Instance.new("Frame")
 MinSquare.Name = "MinSquare"
 MinSquare.Size = UDim2.new(0, 48, 0, 48)
@@ -254,7 +258,6 @@ MinSquareBtn.Font = Enum.Font.GothamBold
 MinSquareBtn.TextSize = 16
 MinSquareBtn.Parent = MinSquare
 
--- Draggable Logic for MinSquare
 local minDragging, minDragInput, minDragStart, minStartPos
 local minHasMoved = false
 
@@ -396,13 +399,76 @@ ContentFrame.Parent = MainFrame
 local TabPages = {}
 local TabButtons = {}
 
+local SubNavFrame = Instance.new("Frame")
+SubNavFrame.Name = "SubNavFrame"
+SubNavFrame.Size = UDim2.new(1, 0, 0, 34)
+SubNavFrame.Position = UDim2.new(0, 0, 0, 0)
+SubNavFrame.BackgroundColor3 = Color3.fromRGB(16, 19, 26)
+SubNavFrame.BorderSizePixel = 0
+SubNavFrame.Visible = false
+SubNavFrame.Parent = ContentFrame
+
+Instance.new("UICorner", SubNavFrame).CornerRadius = UDim.new(0, 6)
+
+local SubNavLayout = Instance.new("UIListLayout")
+SubNavLayout.FillDirection = Enum.FillDirection.Horizontal
+SubNavLayout.Padding = UDim.new(0, 6)
+SubNavLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+SubNavLayout.Parent = SubNavFrame
+
+local SubNavPadding = Instance.new("UIPadding")
+SubNavPadding.PaddingLeft = UDim.new(0, 6)
+SubNavPadding.PaddingRight = UDim.new(0, 6)
+SubNavPadding.Parent = SubNavFrame
+
+local TpSubPages = {}
+local TpSubButtons = {}
+
+local function SelectMainTab(name)
+    for tabName, p in pairs(TabPages) do
+        p.Visible = (tabName == name)
+    end
+    for tabName, b in pairs(TabButtons) do
+        if tabName == name then
+            TweenService:Create(b, TweenInfo.new(0.2), {
+                BackgroundColor3 = Color3.fromRGB(40, 95, 210),
+                BackgroundTransparency = 0,
+                TextColor3 = Color3.fromRGB(255, 255, 255)
+            }):Play()
+        else
+            TweenService:Create(b, TweenInfo.new(0.2), {
+                BackgroundColor3 = Color3.fromRGB(24, 28, 38),
+                BackgroundTransparency = 0.5,
+                TextColor3 = Color3.fromRGB(170, 175, 190)
+            }):Play()
+        end
+    end
+
+    if name == "Teleport" then
+        SubNavFrame.Visible = true
+        local activeSub = TpSubPages["Teleport"] and "Teleport" or nil
+        for k, p in pairs(TpSubPages) do
+            if p.Visible then activeSub = k end
+        end
+        activeSub = activeSub or "Teleport"
+        for k, p in pairs(TpSubPages) do p.Visible = (k == activeSub) end
+        for k, b in pairs(TpSubButtons) do
+            b.BackgroundColor3 = (k == activeSub) and Color3.fromRGB(40, 95, 210) or Color3.fromRGB(24, 28, 38)
+            b.TextColor3 = (k == activeSub) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(175, 185, 205)
+        end
+    else
+        SubNavFrame.Visible = false
+        for _, p in pairs(TpSubPages) do p.Visible = false end
+    end
+end
+
 local function CreateTab(name, icon, order)
     local btn = Instance.new("TextButton")
     btn.Name = name .. "_Btn"
     btn.Size = UDim2.new(0.9, 0, 0, 36)
     btn.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
     btn.BackgroundTransparency = 0.5
-    btn.Text = icon .. "  " .. name
+    btn.Text = (icon ~= "" and (icon .. "  ") or "") .. name
     btn.TextColor3 = Color3.fromRGB(170, 175, 190)
     btn.Font = Enum.Font.GothamMedium
     btn.TextSize = 12
@@ -439,30 +505,66 @@ local function CreateTab(name, icon, order)
     TabButtons[name] = btn
 
     btn.MouseButton1Click:Connect(function()
-        for tabName, p in pairs(TabPages) do
-            p.Visible = (tabName == name)
-        end
-        for tabName, b in pairs(TabButtons) do
-            if tabName == name then
-                TweenService:Create(b, TweenInfo.new(0.2), {
-                    BackgroundColor3 = Color3.fromRGB(40, 95, 210),
-                    BackgroundTransparency = 0,
-                    TextColor3 = Color3.fromRGB(255, 255, 255)
-                }):Play()
-            else
-                TweenService:Create(b, TweenInfo.new(0.2), {
-                    BackgroundColor3 = Color3.fromRGB(24, 28, 38),
-                    BackgroundTransparency = 0.5,
-                    TextColor3 = Color3.fromRGB(170, 175, 190)
-                }):Play()
-            end
+        SelectMainTab(name)
+    end)
+
+    return page
+end
+
+local function CreateTpSubTab(name, order)
+    local btn = Instance.new("TextButton")
+    btn.Name = name .. "_SubBtn"
+    btn.Size = UDim2.new(0, 110, 0, 24)
+    btn.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
+    btn.Text = name
+    btn.TextColor3 = Color3.fromRGB(175, 185, 205)
+    btn.Font = Enum.Font.GothamMedium
+    btn.TextSize = 11
+    btn.LayoutOrder = order
+    btn.Parent = SubNavFrame
+
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+
+    local page = Instance.new("ScrollingFrame")
+    page.Name = name .. "_SubPage"
+    page.Size = UDim2.new(1, 0, 1, -40)
+    page.Position = UDim2.new(0, 0, 0, 40)
+    page.BackgroundTransparency = 1
+    page.ScrollBarThickness = 3
+    page.ScrollBarImageColor3 = Color3.fromRGB(60, 68, 85)
+    page.Visible = false
+    page.Parent = ContentFrame
+
+    local list = Instance.new("UIListLayout")
+    list.Padding = UDim.new(0, 8)
+    list.SortOrder = Enum.SortOrder.LayoutOrder
+    list.Parent = page
+
+    local pad = Instance.new("UIPadding")
+    pad.PaddingRight = UDim.new(0, 6)
+    pad.Parent = page
+
+    list:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        page.CanvasSize = UDim2.new(0, 0, 0, list.AbsoluteContentSize.Y + 15)
+    end)
+
+    TpSubPages[name] = page
+    TpSubButtons[name] = btn
+
+    btn.MouseButton1Click:Connect(function()
+        for tabName, p in pairs(TabPages) do p.Visible = false end
+        SubNavFrame.Visible = true
+        for k, p in pairs(TpSubPages) do p.Visible = (k == name) end
+        for k, b in pairs(TpSubButtons) do
+            b.BackgroundColor3 = (k == name) and Color3.fromRGB(40, 95, 210) or Color3.fromRGB(24, 28, 38)
+            b.TextColor3 = (k == name) and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(175, 185, 205)
         end
     end)
 
     return page
 end
 
--- UI ELEMENT HELPERS (TOGGLE, SLIDER, BUTTON)
+-- UI ELEMENT HELPERS
 local function AddToggle(parent, title, defaultState, callback)
     local frame = Instance.new("Frame")
     frame.Size = UDim2.new(1, 0, 0, 42)
@@ -657,18 +759,28 @@ local function AddButton(parent, title, desc, callback)
 end
 
 -- CREATE TABS
-local FishingTab = CreateTab("Auto Fishing", "", 1)
-local SellTab    = CreateTab("Sell", "", 2)
-local RodsTab    = CreateTab("Rods / Shop", "", 3)
-local MiscTab    = CreateTab("Settings", "", 4)
+local FishingTab  = CreateTab("Auto Fishing", "", 1)
+local SellTab     = CreateTab("Sell", "", 2)
+local RodsTab     = CreateTab("Rods / Shop", "", 3)
+local MiscTab     = CreateTab("Settings", "", 4)
+local TeleportTab = CreateTab("Teleport", "", 5)
 
--- Ensure mutually exclusive reel modes when toggled from GUI
+local TeleportSubPage = CreateTpSubTab("Teleport", 1)
+local AreaTpSubPage   = CreateTpSubTab("Area TP", 2)
+
 local setAutoReelVisual
 local setInstantCatchVisual
 
 -- 1. Auto Fishing Tab Controls
 AddToggle(FishingTab, "Auto Cast Rod", Config.AutoCast, function(val)
     Registry:Set("AutoCast", val)
+    if not val and _G.ResetAutoCastState then
+        _G.ResetAutoCastState()
+    end
+end)
+
+AddToggle(FishingTab, "Instant Cast (Bobber Lock)", Config.InstantCast, function(val)
+    Registry:Set("InstantCast", val)
 end)
 
 AddToggle(FishingTab, "Auto Use Rod (Equip & Hold)", Config.AutoUseRod, function(val)
@@ -724,6 +836,10 @@ end)
 AddSlider(FishingTab, "Controller Bar Size", 1.0, 3.0, Config.ControllerBarSize, "x", function(val)
     Registry:Set("ControllerBarSize", val)
     _G.Config.barSize = val
+end)
+
+AddSlider(FishingTab, "Perfect Cast Chance", 0, 100, Config.perfectCastEnabled, "%", function(val)
+    Registry:Set("perfectCastEnabled", val)
 end)
 
 AddSlider(FishingTab, "Cast Delay (Cooldown)", 0.2, 5.0, Config.CastDelay, "s", function(val)
@@ -883,7 +999,7 @@ AddButton(RodsTab, "Equip Best Rod from Backpack", "Equip ->", function()
     end)
 end)
 
--- 4. Settings / Misc Tab (Config Registry & System)
+-- 4. Settings / Misc Tab
 AddToggle(MiscTab, "Auto-Save Settings Registry", Registry.AutoSave, function(val)
     Registry.AutoSave = val
     Registry:Save()
@@ -920,17 +1036,145 @@ AddButton(MiscTab, "Anti-AFK Protection", "Active", function()
     print("[FISHING HUB] Anti-AFK is active and protecting your session.")
 end)
 
+-- 5. AreaTP.lua Integration (Teleport & Area TP Sub-Tabs)
+local function MakeSectionAdapter(parent)
+    local adapter = {}
+    function adapter:AddSeperator(opts)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, 0, 0, 22)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = "-- " .. tostring(opts and opts.Title or "") .. " --"
+        lbl.TextColor3 = Color3.fromRGB(115, 155, 235)
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 11
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = parent
+    end
+    function adapter:AddButton(opts)
+        AddButton(parent, opts.Title, opts.Content or "TP ->", opts.Callback)
+    end
+    function adapter:AddInput(opts)
+        local box = Instance.new("TextBox")
+        box.Size = UDim2.new(1, 0, 0, 36)
+        box.BackgroundColor3 = Color3.fromRGB(22, 26, 35)
+        box.Text = tostring(opts.Default or "")
+        box.PlaceholderText = opts.Title or "Input"
+        box.TextColor3 = Color3.fromRGB(235, 240, 250)
+        box.Font = Enum.Font.Gotham
+        box.TextSize = 12
+        box.ClearTextOnFocus = false
+        box.Parent = parent
+        Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+        box.FocusLost:Connect(function()
+            if opts.Callback then opts.Callback(box.Text) end
+        end)
+    end
+    function adapter:AddDropdown(opts)
+        local options = opts.Options or {}
+        local selected = opts.Default or options[1] or "None"
+        local open = false
+
+        local holder = Instance.new("Frame")
+        holder.Size = UDim2.new(1, 0, 0, 42)
+        holder.BackgroundColor3 = Color3.fromRGB(22, 26, 35)
+        holder.ClipsDescendants = true
+        holder.Parent = parent
+        Instance.new("UICorner", holder).CornerRadius = UDim.new(0, 6)
+
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, 0, 0, 42)
+        btn.BackgroundTransparency = 1
+        btn.Text = "  " .. tostring(opts.Title) .. ": " .. tostring(selected)
+        btn.TextColor3 = Color3.fromRGB(225, 230, 240)
+        btn.Font = Enum.Font.GothamMedium
+        btn.TextSize = 12
+        btn.TextXAlignment = Enum.TextXAlignment.Left
+        btn.Parent = holder
+
+        local listFrame = Instance.new("ScrollingFrame")
+        listFrame.Size = UDim2.new(1, -8, 0, 120)
+        listFrame.Position = UDim2.new(0, 4, 0, 44)
+        listFrame.BackgroundColor3 = Color3.fromRGB(16, 19, 26)
+        listFrame.ScrollBarThickness = 3
+        listFrame.Parent = holder
+
+        local layout = Instance.new("UIListLayout")
+        layout.Padding = UDim.new(0, 2)
+        layout.Parent = listFrame
+
+        local api = {}
+        local function rebuild(newOpts)
+            options = newOpts or {}
+            for _, c in ipairs(listFrame:GetChildren()) do
+                if c:IsA("TextButton") then c:Destroy() end
+            end
+            for _, opt in ipairs(options) do
+                local item = Instance.new("TextButton")
+                item.Size = UDim2.new(1, -4, 0, 26)
+                item.BackgroundColor3 = Color3.fromRGB(28, 33, 45)
+                item.Text = tostring(opt)
+                item.TextColor3 = Color3.fromRGB(220, 225, 240)
+                item.Font = Enum.Font.Gotham
+                item.TextSize = 11
+                item.Parent = listFrame
+                Instance.new("UICorner", item).CornerRadius = UDim.new(0, 4)
+                item.MouseButton1Click:Connect(function()
+                    selected = opt
+                    btn.Text = "  " .. tostring(opts.Title) .. ": " .. tostring(selected)
+                    open = false
+                    holder.Size = UDim2.new(1, 0, 0, 42)
+                    if opts.Callback then opts.Callback(opt) end
+                end)
+            end
+            listFrame.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 4)
+        end
+
+        btn.MouseButton1Click:Connect(function()
+            open = not open
+            holder.Size = UDim2.new(1, 0, 0, open and 170 or 42)
+        end)
+
+        function api:SetValues(vals) rebuild(vals) end
+        function api:SetOptions(vals) rebuild(vals) end
+        function api:Refresh(vals) rebuild(vals) end
+
+        rebuild(options)
+        return api
+    end
+    return adapter
+end
+
+local AreaTPInit = nil
+pcall(function()
+    if _G.getMod then AreaTPInit = _G.getMod("AreaTP") end
+    if not AreaTPInit and ReplicatedStorage:FindFirstChild("Shield_Core") then
+        local mod = ReplicatedStorage.Shield_Core:FindFirstChild("AreaTP")
+        if mod and mod:IsA("StringValue") then
+            AreaTPInit = loadstring(mod.Value)()
+        end
+    end
+    if not AreaTPInit and isfile and isfile("AreaTP.lua") then
+        AreaTPInit = loadstring(readfile("AreaTP.lua"))()
+    end
+end)
+
+if type(AreaTPInit) == "function" then
+    local AreaSec = MakeSectionAdapter(AreaTpSubPage)
+    local SaveSec = MakeSectionAdapter(TeleportSubPage)
+    local NpcSec  = MakeSectionAdapter(TeleportSubPage)
+    local BallSec = MakeSectionAdapter(AreaTpSubPage)
+    pcall(AreaTPInit, AreaSec, SaveSec, NpcSec, BallSec)
+else
+    warn("[MAIN] AreaTP.lua tidak ditemukan di _G.getMod, Shield_Core, maupun file lokal.")
+end
+
 -- Activate initial tab
-TabButtons["Auto Fishing"].BackgroundColor3 = Color3.fromRGB(40, 95, 210)
-TabButtons["Auto Fishing"].BackgroundTransparency = 0
-TabButtons["Auto Fishing"].TextColor3 = Color3.fromRGB(255, 255, 255)
-TabPages["Auto Fishing"].Visible = true
+SelectMainTab("Auto Fishing")
 
 -- ==========================================
 -- FISHING AUTOMATION CORE LOGIC
 -- ==========================================
 
--- Helper: Get Equipped Fishing Rod Tool
 local function getEquippedRod()
     local char = LocalPlayer.Character
     if not char then return nil end
@@ -959,7 +1203,7 @@ local function getEquippedRod()
     return nil
 end
 
--- AutoReel.lua Controller Hook Integration (guarded against duplicate hooks)
+-- ReelController Hook Integration
 local shieldReelHooked = false
 local shieldOriginalStartReel = nil
 task.spawn(function()
@@ -1094,8 +1338,7 @@ task.spawn(function()
 
         _G.LastCatchTick = tick()
         if _G.Config and _G.Config.AutoReel and (_G.Config.InstantReel or _G.Config.AutoPerfectCatch) then
-            local isPerfect = true
-            instance.perfect = isPerfect
+            instance.perfect = true
             task.spawn(function()
                 local char = LocalPlayer.Character
                 if not char then return end
@@ -1182,32 +1425,257 @@ task.spawn(function()
     end)
 end)
 
--- 1. AUTO CAST LOOP
+-- 1. AUTO CAST STATE MACHINE
+local castRemote = nil
+local heartbeatConn = nil
+local bobberConn = nil
+local S_CAST, S_WAIT, S_LOCK = 1, 2, 3
+local castState = S_CAST
+local lastCastTick = 0
+local lastHeartbeatTick = 0
+local lockStartTick = 0
+local lockedCF = nil
+local bobberRef = nil
+local CAST_THROTTLE = 0.01
+local MIN_CAST_INTERVAL = 0.25
+
+local function GetTargetPosition(hrp, bobberPart)
+    if not hrp then
+        hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    end
+    if not hrp then return nil end
+    local hrpPos = hrp.Position
+    local carrotSecretFolder = workspace:FindFirstChild("world")
+        and workspace.world:FindFirstChild("map")
+        and workspace.world.map:FindFirstChild("Carrot Secret")
+    if carrotSecretFolder then
+        local closestDist = math.huge
+        local closestMesh = nil
+        for _, model in ipairs(carrotSecretFolder:GetChildren()) do
+            local mesh = model:FindFirstChild("Meshes/CarrotPool_Cube.001 (1)")
+            if mesh and mesh:IsA("MeshPart") then
+                local dist = (hrpPos - mesh.Position).Magnitude
+                if dist < closestDist then
+                    closestDist = dist
+                    closestMesh = mesh
+                end
+            end
+        end
+        if closestMesh and closestDist < 50 then
+            return CFrame.new(closestMesh.Position - Vector3.new(0, 3, 0))
+        end
+    end
+    local Params = RaycastParams.new()
+    Params.FilterType = Enum.RaycastFilterType.Include
+    Params.FilterDescendantsInstances = {workspace.Terrain}
+    Params.IgnoreWater = false
+    local scanY = hrpPos.Y + 50
+    local head = hrp.Parent and hrp.Parent:FindFirstChild("Head")
+    local lookVec = hrp.CFrame.LookVector
+    local distances = {10, 15, 20, 25, 30, 35, 45}
+    for _, dist in ipairs(distances) do
+        local testPos = hrpPos + (lookVec * dist)
+        local origin = Vector3.new(testPos.X, scanY, testPos.Z)
+        local RaycastResult = workspace:Raycast(origin, Vector3.new(0, -300, 0), Params)
+        if RaycastResult and RaycastResult.Instance:IsA("Terrain") and RaycastResult.Material == Enum.Material.Water then
+            return CFrame.new(RaycastResult.Position - Vector3.new(0, 3, 0))
+        end
+    end
+    local bestPos = nil
+    local bestDist = math.huge
+    for i = 0, 23 do
+        local angle = (i / 24) * (math.pi * 2)
+        local cosA = math.cos(angle)
+        local sinA = math.sin(angle)
+        for _, radius in ipairs({8, 12, 16, 22, 30, 40}) do
+            local sx = hrpPos.X + cosA * radius
+            local sz = hrpPos.Z + sinA * radius
+            local result = workspace:Raycast(Vector3.new(sx, scanY, sz), Vector3.new(0, -300, 0), Params)
+            if result and result.Instance:IsA("Terrain") and result.Material == Enum.Material.Water then
+                if radius < bestDist then
+                    bestDist = radius
+                    bestPos = result.Position
+                end
+                break
+            end
+        end
+    end
+    if bestPos then
+        return CFrame.new(bestPos - Vector3.new(0, 3, 0))
+    end
+    local basePos = head and head.Position or hrpPos
+    local fallbackPos = basePos + (lookVec * 10) - Vector3.new(0, 11, 0)
+    return CFrame.new(fallbackPos)
+end
+
+local function InstantTeleportBobber(bobber, targetCF, hrp)
+    if not bobber or not bobber.Parent then return targetCF end
+    local humanoidRootPart = hrp or (LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart"))
+    local finalCF = targetCF or GetTargetPosition(humanoidRootPart, bobber)
+    if not finalCF then return targetCF end
+    pcall(function()
+        bobber:PivotTo(finalCF)
+    end)
+    return finalCF
+end
+
+_G.InstantTeleportBobber = InstantTeleportBobber
+_G.GetTargetPosition = GetTargetPosition
+
+local function getCastRemote()
+    if castRemote and castRemote.Parent then return castRemote end
+    pcall(function()
+        local pkg = ReplicatedStorage:FindFirstChild("packages")
+        local net = pkg and pkg:FindFirstChild("Net")
+        if net then
+            castRemote = net:FindFirstChild("RF/FishingRod/Cast")
+        end
+        if not castRemote then
+            castRemote = ReplicatedStorage:WaitForChild("packages", 5)
+                :WaitForChild("Net", 5)
+                :WaitForChild("RF/FishingRod/Cast", 5)
+        end
+    end)
+    return castRemote
+end
+
+local function getRod(char)
+    if not char then return nil end
+    local rodName = nil
+    pcall(function()
+        rodName = workspace.PlayerStats[LocalPlayer.Name].T[LocalPlayer.Name].Stats.rod.Value
+    end)
+    if rodName and rodName ~= "" then
+        local rod = char:FindFirstChild(rodName)
+        if rod then return rod end
+    end
+    return getEquippedRod()
+end
+
+local function resetCastState(bypassCooldown)
+    castState = S_CAST
+    lockedCF = nil
+    lockStartTick = 0
+    if bypassCooldown then
+        lastCastTick = 0
+    end
+    bobberRef = nil
+    if bobberConn then bobberConn:Disconnect(); bobberConn = nil end
+end
+
+_G.ResetAutoCastState = resetCastState
+
 task.spawn(function()
     while true do
-        task.wait(Config.CastDelay)
-        if Config.AutoCast then
+        task.wait(1)
+        if not (_G.Config and _G.Config.AutoCast) then continue end
+        if _G.IsReeling then continue end
+        local now = tick()
+        if castState == S_LOCK and lockStartTick > 0 and (now - lockStartTick > 4) then
             pcall(function()
-                local rod = getEquippedRod()
-                if rod then
-                    local eventsFolder = rod:FindFirstChild("events") or ReplicatedStorage:FindFirstChild("events")
-                    local castEvent = eventsFolder and (eventsFolder:FindFirstChild("cast") or eventsFolder:FindFirstChild("Cast"))
-
-                    if castEvent and castEvent:IsA("RemoteEvent") then
-                        castEvent:FireServer(Config.CastPower)
-                    elseif castEvent and castEvent:IsA("RemoteFunction") then
-                        castEvent:InvokeServer(Config.CastPower)
-                    end
-
-                    rod:Activate()
-
-                    pcall(function()
-                        VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-                        task.wait(0.02)
-                        VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
-                    end)
-                end
+                local events = ReplicatedStorage:FindFirstChild("events")
+                local dropRod = events and (events:FindFirstChild("drop_bobber") or events:FindFirstChild("DropBobber"))
+                if dropRod then dropRod:FireServer() end
             end)
+            resetCastState(true)
+        end
+    end
+end)
+
+local function doCast()
+    local now = tick()
+    local interval = math.max(MIN_CAST_INTERVAL, tonumber(Config.CastDelay) or MIN_CAST_INTERVAL)
+    if now - lastCastTick < interval then return end
+    local remote = getCastRemote()
+    if not remote then return end
+    lastCastTick = now
+    castState = S_WAIT
+    lockedCF = nil
+    bobberRef = nil
+    task.spawn(function()
+        pcall(function()
+            local basePower = tonumber(Config.CastPower) or 100
+            local power = (math.random(10) > 7) and math.clamp(math.random(95, 99), 20, basePower) or basePower
+            local perfChance = type(_G.Config.perfectCastEnabled) == "number" and _G.Config.perfectCastEnabled or 0
+            local perfect = math.random(100) <= perfChance
+            remote:InvokeServer(power, perfect)
+        end)
+    end)
+end
+
+if heartbeatConn then heartbeatConn:Disconnect() end
+heartbeatConn = RunService.Heartbeat:Connect(function()
+    local now = tick()
+    if now - lastHeartbeatTick < CAST_THROTTLE then return end
+    lastHeartbeatTick = now
+    if not (_G.Config and _G.Config.AutoCast) then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    if _G.IsReeling then return end
+
+    if char:GetAttribute("Reeling") then
+        local reelGui = PlayerGui:FindFirstChild("reel")
+        local shakeui = PlayerGui:FindFirstChild("shakeui")
+        local isActivelyReeling = (reelGui and reelGui.Enabled) or (shakeui and shakeui.Enabled)
+        if isActivelyReeling then
+            return
+        end
+        pcall(function() char:SetAttribute("Reeling", nil) end)
+    end
+
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    local rod = getRod(char)
+    if not rod then
+        resetCastState()
+        return
+    end
+
+    if castState == S_CAST then
+        doCast()
+    elseif castState == S_WAIT then
+        local b = rod:FindFirstChild("bobber") or rod:FindFirstChild("Bobber")
+        if b and b.Parent then
+            if _G.Config and _G.Config.InstantCast then
+                lockedCF = InstantTeleportBobber(b, nil, hrp)
+            end
+            bobberRef = b
+            castState = S_LOCK
+            lockStartTick = tick()
+        elseif now - lastCastTick > 0.85 then
+            castState = S_CAST
+        end
+    elseif castState == S_LOCK then
+        if _G.Config and _G.Config.InstantCast and lockedCF and bobberRef and bobberRef.Parent then
+            pcall(function()
+                bobberRef:PivotTo(lockedCF)
+            end)
+        end
+        if lockStartTick > 0 and (now - lockStartTick > 4) then
+            pcall(function()
+                local events = ReplicatedStorage:FindFirstChild("events")
+                local dropRod = events and (events:FindFirstChild("drop_bobber") or events:FindFirstChild("DropBobber"))
+                if dropRod then dropRod:FireServer() end
+            end)
+            resetCastState()
+            return
+        end
+        if not (bobberRef and bobberRef.Parent) then
+            local reelStarting = _G.IsReeling or char:GetAttribute("Reeling")
+            if reelStarting then
+                return
+            end
+            if not _G._bobberGoneTick then
+                _G._bobberGoneTick = now
+            end
+            if now - _G._bobberGoneTick < 0.15 then
+                return
+            end
+            _G._bobberGoneTick = nil
+            resetCastState()
+            return
+        else
+            _G._bobberGoneTick = nil
         end
     end
 end)
@@ -1227,7 +1695,7 @@ task.spawn(function()
     end
 end)
 
--- 2. AUTO SHAKE / AUTO CLICKER (For Fisch ShakeUI or Click minigames)
+-- 2. AUTO SHAKE / AUTO CLICKER
 task.spawn(function()
     while true do
         task.wait(Config.ShakeDelay)
